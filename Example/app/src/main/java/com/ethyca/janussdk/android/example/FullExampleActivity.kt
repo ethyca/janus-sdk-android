@@ -20,6 +20,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.ethyca.janussdk.android.ApplyConsentStringResult
 import com.ethyca.janussdk.android.Janus
 import com.ethyca.janussdk.android.consent.IABTCFStorage
 import java.text.SimpleDateFormat
@@ -154,6 +155,20 @@ class FullExampleActivity : AppCompatActivity() {
             janusManager.trackSetConsentCall()
             Janus.setConsent(mapOf("analytics" to binding.analyticsConsentSwitch.isChecked), saveToFides = true)
         }
+
+        binding.applyConsentStringButton.setOnClickListener {
+            Janus.applyConsentString(binding.consentStringInput.text.toString().trim()) { result ->
+                binding.applyConsentStringResultText.text = when (result) {
+                    is ApplyConsentStringResult.Applied ->
+                        if (result.clampedNoticeKeys.isEmpty()) "Applied" else "Applied, overridden: ${result.clampedNoticeKeys.joinToString(", ")}"
+                    ApplyConsentStringResult.Unchanged -> "Unchanged: matches stored consent"
+                    ApplyConsentStringResult.Discarded -> "Discarded: a decision came first, or the engine failed"
+                    ApplyConsentStringResult.Invalid -> "Invalid for this experience"
+                }
+                binding.applyConsentStringResultText.visibility = View.VISIBLE
+                refreshIABGPPValues()
+            }
+        }
     }
 
     // Use the shared key list from IABTCFStorage (per IAB TCF v2.2 Mobile Specification)
@@ -172,11 +187,6 @@ class FullExampleActivity : AppCompatActivity() {
     private fun refreshIABTCFValues() {
         // Use the default SharedPreferences file ({packageName}_preferences)
         val sharedPreferences = getSharedPreferences("${packageName}_preferences", Context.MODE_PRIVATE)
-        val container = binding.iabTCFValuesContainer
-        val noValuesText = binding.noIABTCFValuesText
-
-        // Clear existing views
-        container.removeAllViews()
 
         // Collect values
         val values = mutableMapOf<String, String>()
@@ -186,6 +196,19 @@ class FullExampleActivity : AppCompatActivity() {
                 values[key] = formatIABTCFValue(value)
             }
         }
+
+        showIABValues(values.toSortedMap(), binding.iabTCFValuesContainer, binding.noIABTCFValuesText, "IABTCF_")
+    }
+
+    /** Shows the `IABGPP_*` keys Janus writes after each change of choices in a notice experience */
+    private fun refreshIABGPPValues() {
+        val values = Janus.iabGPPValues.mapValues { it.value.toString() }.toSortedMap()
+        showIABValues(values, binding.iabGPPValuesContainer, binding.noIABGPPValuesText, "IABGPP_")
+    }
+
+    private fun showIABValues(values: Map<String, String>, container: LinearLayout, noValuesText: TextView, prefix: String) {
+        // Clear existing views
+        container.removeAllViews()
 
         if (values.isEmpty()) {
             noValuesText.visibility = View.VISIBLE
@@ -207,7 +230,7 @@ class FullExampleActivity : AppCompatActivity() {
                 }
 
                 val keyText = TextView(this).apply {
-                    text = key.replace("IABTCF_", "")
+                    text = key.removePrefix(prefix)
                     setTextAppearance(com.google.android.material.R.style.TextAppearance_MaterialComponents_Body2)
                     setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
                     layoutParams = LinearLayout.LayoutParams(
@@ -372,6 +395,8 @@ class FullExampleActivity : AppCompatActivity() {
             binding.noEventsText.visibility = if (events.isEmpty()) View.VISIBLE else View.GONE
             binding.eventsRecyclerView.visibility = if (events.isEmpty()) View.GONE else View.VISIBLE
             eventAdapter.updateEvents(events)
+            // The GPP keys change with gppKeysUpdated and with each change of choices
+            refreshIABGPPValues()
         }
 
         // Observe consent values

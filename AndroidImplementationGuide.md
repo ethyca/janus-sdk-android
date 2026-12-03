@@ -25,7 +25,7 @@ Add the JanusSDK dependency to your app's `build.gradle.kts` file:
 
 ```kotlin
 dependencies {
-    implementation("com.ethyca.janussdk:android:1.4.2")
+    implementation("com.ethyca.janussdk:android:1.5.0")
 }
 ```
 
@@ -33,7 +33,7 @@ If you are using a `libs.versions.toml` file, add the following entry:
 
 ```toml
 [libraries]
-janus-sdk = { module = "com.ethyca.janussdk:android", version = "1.4.2" }
+janus-sdk = { module = "com.ethyca.janussdk:android", version = "1.5.0" }
 ```
 
 Then in your `build.gradle.kts`:
@@ -48,7 +48,7 @@ dependencies {
 
 ```groovy
 dependencies {
-    implementation 'com.ethyca.janussdk:android:1.4.2'
+    implementation 'com.ethyca.janussdk:android:1.5.0'
 }
 ```
 
@@ -227,7 +227,7 @@ class MainActivity : AppCompatActivity() {
 // Configure Janus with required credentials and settings
 val config = JanusConfiguration.Builder()
     .apiHost("https://privacy-plus.yourhost.com")             // 🌎 FidesPlus API server base URL (REQUIRED)
-    .privacyCenterHost("https://privacy-center.yourhost.com") // 🏢 Privacy Center host URL - if not provided, Janus will use the apiHost
+    .privacyCenterHost("https://privacy-center.yourhost.com") // 🏢 Privacy Center URL. Required for a TCF experience; never the API host
     .propertyId("FDS-A0B1C2")                                 // 🏢 Property identifier for this app
     .ipLocation(true)                                         // 📍 Use IP-based geolocation (default true)
     .region("US-CA")                                          // 🌎 Provide if geolocation is false or fails
@@ -261,6 +261,8 @@ val listenerId = Janus.addConsentEventListener { event ->
 // ✅ Remove the event listener when no longer needed
 Janus.removeConsentEventListener(listenerId)
 ```
+
+`experienceClosed` carries `closeMethod`. A TCF experience that never becomes usable closes with `load_failed` (the page failed to load, or loaded without fides.js, usually because `privacyCenterHost` points at the API host) or `load_timeout` (nothing settled the load within 30 seconds), and the SDK logs the URL at error level.
 
 📌 Show the Privacy Notice
 

@@ -117,7 +117,7 @@ A protocol/interface for implementing custom logging functionality. Custom logge
 
 **Janus Configuration Options:**
 - `apiHost`:  🌎 FidesPlus API server base URL (REQUIRED)
-- `privacyCenterHost`: 🏢 Privacy Center host URL - defaults to empty, if not provided Janus will assume the privacy center is hosted on the FidesPlus API server (apiHost)
+- `privacyCenterHost`: 🏢 Privacy Center URL. Required for a TCF experience, which Janus loads from the Privacy Center's `/embedded-consent.html`. It must be the Privacy Center URL, not the API host. When it is empty Janus falls back to `apiHost`, and a host that answers that path with another page makes the TCF experience close with `load_failed`
 - `propertyId`:  🏢 Property identifier for this app (i.e. "FDS-A0B1C2") - defaults to empty
 - `ipLocation`: 📍 Use IP-based location detection - defaults to true
 - `region`: ISO-3166-2 region code (overrides location detection if set) - defaults to empty
@@ -173,7 +173,7 @@ The following events are dispatched by JanusSDK as part of its native lifecycle,
 #### Event Details
 
 - `experienceInteraction`: Contains a `<string,bool>` key-value pair indicating the element clicked and its toggle state.
-- `experienceClosed`: Contains a string identifying how the experience was dismissed. On iOS, a TCF overlay that was shown because consent was needed closes when a host `setConsent()` update supplies that consent, and reports `consent_updated`; an overlay the user opened to change their choices stays open. A user-initiated TCF close reports `tcf_closed`.
+- `experienceClosed`: Contains a string identifying how the experience was dismissed. On iOS, a TCF overlay that was shown because consent was needed closes when a host `setConsent()` update supplies that consent, and reports `consent_updated`; an overlay the user opened to change their choices stays open. A user-initiated TCF close reports `tcf_closed`. A TCF experience that never becomes usable reports `load_failed` (the page failed to load, or loaded without fides.js, usually because `privacyCenterHost` points at the API host) or `load_timeout` (nothing settled the load within 30 seconds); the SDK also logs the URL at error level.
 - `experienceSelectionUpdating`: Contains the user's intended consent collection.
 - `consentUpdatedFromWebView`: Contains the updated consent values from the WebView.
 
