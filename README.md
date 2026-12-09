@@ -12,6 +12,7 @@ The Janus SDK provides a comprehensive solution for implementing privacy-first c
 - **iOS SDK** (15.0+)
 - **Android SDK** (API 21+)
 - **Flutter SDK** (Flutter 3.3.0+, Dart 3.7.2+, iOS 15.0+, Android API 21+)
+- **React Native SDK** (React Native 0.81+ with the New Architecture, iOS 15.1+, Android API 24+)
 - **Fides Privacy Center** (2.59.1+)
 
 > **Breaking change:** the minimum iOS version for the iOS and Flutter SDKs is now **15.0**. Xcode 27 no longer builds for iOS 13 or 14; apps targeting those versions should stay on iOS SDK 1.0.27 / Flutter SDK 0.1.25.
@@ -28,6 +29,7 @@ The Janus SDK provides a comprehensive solution for implementing privacy-first c
 - Consent preference persistence
 - Real-time consent state checking
 - WebView consent synchronization
+- IAB GPP string and `IABGPP_*` keys for US notice experiences with GPP enabled, for ad SDKs that read them
 - Integrations synchronization through FidesJS (GTM, Shopify, etc.)
 
 ## Getting Started
@@ -35,6 +37,7 @@ The Janus SDK provides a comprehensive solution for implementing privacy-first c
 - [iOS Implementation Guide](https://github.com/ethyca/janus-sdk-ios/blob/main/iOSImplementationGuide.md)
 - [Android Implementation Guide](https://github.com/ethyca/janus-sdk-android/blob/main/AndroidImplementationGuide.md)
 - [Flutter Implementation Guide](https://github.com/ethyca/janus-sdk-flutter/blob/main/FlutterImplementationGuide.md)
+- [React Native Implementation Guide](https://github.com/ethyca/janus-sdk-react-native/blob/main/ReactNativeImplementationGuide.md)
 
 ## Best Practices
 
@@ -74,6 +77,8 @@ Most SDK methods require initialization to complete successfully before they can
 |--------|-------------|
 | `setLogger(logger)` | Sets a custom logger implementation. Should be called before `initialize()` to capture logs during initialization. |
 | `getLocationByIPAddress(callback)` | Performs IP-based location detection. Can be used to determine the user's region before calling `initialize()`, allowing you to provide a `region` parameter if needed. |
+| `iabGPPValues` (`getIABGPPValues()` in Flutter and React Native) | Doesn't throw. On Android it returns an empty map (`{}`) until `initialize()` has been called. On iOS it returns the `IABGPP_*` keys already on the device, including keys another consent tool wrote. |
+| `applyConsentString(fidesString, completion)` | Doesn't throw, but applies nothing: it reports `invalid` until an experience is loaded. Call it after the `initialize()` callback reports success. |
 
 All other methods require initialization to complete first. Calling them before the `initialize()` callback executes with a "success" condition will throw a `JanusError.notInitialized` exception.
 
@@ -101,10 +106,18 @@ The main entry point for integrating consent management capabilities is the Janu
   - `createdAt`: A timestamp indicating when the consent was created.
   - `updatedAt`: A timestamp indicating when the consent was last updated.
   - `consentMethod`: A string indicating how the consent was provided (e.g., "save", "dismiss").
+  - `consentChangedAt`: With `consentSync` on, when the person last made a choice themselves (accept, reject, save or acknowledge).
+
+  The native SDKs return `createdAt` and `updatedAt` as dates (`Date` on iOS, `java.util.Date` on Android), and React Native as `Date` objects. The Flutter plugin passes them on differently per platform: `int` milliseconds since the Unix epoch on Android, and ISO 8601 strings on iOS. See "Check Consent Status" in the Flutter guide.
 - `fides_string`: The user's current consent string(s) in the format `TC_STRING,AC_STRING,GPP_STRING,NC_STRING` where TC_STRING is the IAB TCF string, AC_STRING is Google's Additional Consent string, GPP_STRING is the IAB GPP string, and NC_STRING is a Base64 encoded string of Notice Consent preferences.
+- `iabGPPValues` (`getIABGPPValues()` in Flutter and React Native): The `IABGPP_*` keys on the device. In a US notice experience with GPP enabled, Janus writes them just after each change of choices (usually within a few milliseconds, and up to about a second for the first encode after launch), and at launch for a user who has already chosen when the keys on the device are out of date. While the banner is due again because the experience has notices the user hasn't answered, the previous keys stay until the user answers. Read them on the `gppKeysUpdated` event, not straight after a save, and once after `initialize()` completes.
+- `applyConsentString(fidesString, completion)`: Decodes the GPP part of a consent string from another source, such as another consent tool's `IABGPP_HDR_GppString`, and applies it to the notice choices of the current notice experience. It reports `applied` (with the notices a consent lock kept from their decoded value), `unchanged`, `discarded` (a choice was saved or consent cleared while the string was decoded, or the consent engine failed; dismissing the banner doesn't count, since implied consent is not a choice) or `invalid` (the string can't be applied), plus `unknown` in Flutter and React Native for an outcome the wrapper doesn't know (read `consent` to see what is stored, and don't call again with the same string). Applied choices are sent to Fides unless `saveUserPreferencesToFides` is off. It is the only call that decodes a string: `setConsent` never does.
 - `clearConsent(clearMetadata)`: Clears all consent data. The optional `clearMetadata` parameter (default: false) determines whether to also clear consent metadata.
 - `setConsent(values, fidesString, consentMethod, saveToFides)`: Programmatically writes consent values to native storage without showing the privacy experience UI. Fires an `experienceSelectionUpdated` event to all registered listeners. Use this for bidirectional WebView sync (pushing FidesJS consent back to native) or legacy consent migration. The optional `saveToFides` parameter (default: false) attempts a server sync if an experience is currently loaded.
 - `setExternalId(id)`: Sets an app-defined external user identifier (e.g. an Auth0 `sub` or database UUID) that is included in the `BrowserIdentity` of all subsequent consent and notices-served API calls. This lets Fides link consent records to a known user, enabling DSR (data subject request) correlation and consent merging across a user's devices. Call after login; pass `null`/`nil` to clear it on logout. Applies only to subsequent calls — it does not retroactively update records already sent.
+- `setExternalId(id, fidesString)`: With `consentSync` on in the configuration, the first call that links the device to an ID sends the choices made on it before sign-in, with the time they were made, and applies the person's choices from `fidesString` (read by your backend from Fides) on the device only. Where the two disagree, the opt-out wins. Later calls with the same ID ignore the string. Call it on each launch, because the ID is held in memory. See "Sync Consent on Login" in the iOS and Android guides.
+- `clearIdentity()`: Call at sign-out. It clears the stored consent and the external ID and gives the device a new device ID, so the next person starts fresh. With `consentSync` on, `setExternalId(null)` does the same when an ID is linked, and does nothing otherwise, so it is safe to call on every launch.
+- `linkedExternalId`: The external ID the device's consent is linked to, or `null`/`nil` when `consentSync` is off or nothing is linked. For apps that seed their own FidesJS web views with Janus's device ID.
 - `setLogger(logger)`: Sets a custom logger implementation for debugging and monitoring SDK operations. Accepts any object that implements the JanusLogger interface (see below). **This method should be called before initialization** to capture logs during the init process.
 
 **Janus Logger Interface:**
@@ -116,11 +129,11 @@ A protocol/interface for implementing custom logging functionality. Custom logge
   - `error`: Optional error object for error-level logs (Throwable on Android, Error on iOS)
 
 **Janus Configuration Options:**
-- `apiHost`:  🌎 FidesPlus API server base URL (REQUIRED)
-- `privacyCenterHost`: 🏢 Privacy Center URL. Required for a TCF experience, which Janus loads from the Privacy Center's `/embedded-consent.html`. It must be the Privacy Center URL, not the API host. When it is empty Janus falls back to `apiHost`, and a host that answers that path with another page makes the TCF experience close with `load_failed`
-- `propertyId`:  🏢 Property identifier for this app (i.e. "FDS-A0B1C2") - defaults to empty
+- `apiHost`:  🌎 Consent API base URL (REQUIRED). Janus fetches the experience, saves preferences and records notices served under its `/api/v1/` path. Use your Privacy Center URL, which serves that API without authentication
+- `privacyCenterHost`: 🏢 Privacy Center URL that Janus loads the TCF experience from (its `/embedded-consent.html` page). When it is empty Janus uses `apiHost`, so it's only needed when `apiHost` isn't the Privacy Center. A host that doesn't serve that page makes the TCF experience close with `load_failed`
+- `propertyId`:  🏢 Property identifier for this app (i.e. "FDS-A0B1C2") - optional, defaults to empty. Set it only when your experiences are scoped to a property; the ID, such as `FDS-A0B1C2`, is on the **Properties** page in the Admin UI
 - `ipLocation`: 📍 Use IP-based location detection - defaults to true
-- `region`: ISO-3166-2 region code (overrides location detection if set) - defaults to empty
+- `region`: ISO-3166-2 region code - defaults to empty. When set, Janus uses this region and skips IP location detection, whatever `ipLocation` says. With `ipLocation` off, it is the region Janus uses, and leaving it empty fails with `noRegionProvided`
 - `fidesEvents`: Whether or not to map JanusEvents to FidesJS events in managed Consent WebViews - defaults to true
 - `autoShowExperience`: 🚀 Automatically show privacy experience after initialization if shouldShowExperience is true - defaults to true
 - `saveUserPreferencesToFides`: 💾 Save user preferences to Fides via privacy-preferences API - defaults to true
@@ -169,13 +182,25 @@ The following events are dispatched by JanusSDK as part of its native lifecycle,
 | Native consent updating     | `experienceSelectionUpdating` | User's consent selection is being processed                    |
 | Native consent updated      | `experienceSelectionUpdated`  | User's consent has been saved and applied (also fired by `setConsent()`) |
 | WebView consent updated     | `consentUpdatedFromWebView`   | Consent selection has been updated in a WebView and saved      |
+| GPP keys written            | `gppKeysUpdated`              | Janus wrote the `IABGPP_*` keys, after the update event of the change they encode. Not fired by `clearConsent()` |
 
 #### Event Details
 
 - `experienceInteraction`: Contains a `<string,bool>` key-value pair indicating the element clicked and its toggle state.
-- `experienceClosed`: Contains a string identifying how the experience was dismissed. On iOS, a TCF overlay that was shown because consent was needed closes when a host `setConsent()` update supplies that consent, and reports `consent_updated`; an overlay the user opened to change their choices stays open. A user-initiated TCF close reports `tcf_closed`. A TCF experience that never becomes usable reports `load_failed` (the page failed to load, or loaded without fides.js, usually because `privacyCenterHost` points at the API host) or `load_timeout` (nothing settled the load within 30 seconds); the SDK also logs the URL at error level.
+- `experienceClosed`: Contains a string identifying how the experience was dismissed. On iOS, a TCF overlay that was shown because consent was needed closes when a host `setConsent()` update supplies that consent, and reports `consent_updated`; an overlay the user opened to change their choices stays open. A user-initiated TCF close reports `tcf_closed`. A TCF experience that never becomes usable reports `load_failed` (the page failed to load, or loaded without fides.js; the page comes from `privacyCenterHost`, or from `apiHost` when `privacyCenterHost` is empty, and that host must serve the Privacy Center) or `load_timeout` (nothing settled the load within 30 seconds); the SDK also logs the URL at error level.
 - `experienceSelectionUpdating`: Contains the user's intended consent collection.
 - `consentUpdatedFromWebView`: Contains the updated consent values from the WebView.
+- `gppKeysUpdated`: Carries no detail. Read `iabGPPValues` (`getIABGPPValues()` in Flutter and React Native) or the fides string when it fires. It fires each time Janus writes keys (after a change of choices, an applied string, or a rewrite at launch), possibly with the same string as before, and follows `experienceSelectionUpdated`, or `consentUpdatedFromWebView` for a choice saved in a WebView. It doesn't fire on `clearConsent()`, so refresh or reconfigure your ad SDKs yourself after clearing, nor at a launch where the keys are already current. Register the listener before `initialize` and read the keys once after `initialize` completes: that read may be empty, or may still hold the keys from before a change at launch; when Janus rewrites them, the new keys arrive with the event.
+
+## Global Privacy Platform (GPP)
+
+In a US notice experience with GPP enabled in Fides, Janus writes the IAB GPP string and the `IABGPP_*` keys (`IABGPP_HDR_Version`, `IABGPP_HDR_Sections`, `IABGPP_HDR_GppString`, `IABGPP_GppSID` and one `IABGPP_<id>_String` per section) to `UserDefaults.standard` on iOS and the default SharedPreferences on Android, so ad SDKs that read the IAB in-app keys get the user's US choices. Janus builds the string on the device with the same code FidesJS uses on the web. There is no SDK switch: the experience's GPP settings decide. In a TCF experience with **Enable TC string** on, the keys hold GPP section 2, built from the stored TC string as FidesJS builds it.
+
+- **Choices first, keys after.** A save stores the choices and removes the old keys at once; the new keys follow shortly after (usually within a few milliseconds, and up to about a second for the first encode after launch), announced by `gppKeysUpdated`. Refresh ads on that event. Register the listener before `initialize`, and read the keys once after `initialize` completes.
+- **Default keys before a choice.** At launch, for a user who hasn't chosen, Janus writes the keys FidesJS publishes before a choice when the experience has GPP on and either every top-level notice defaults to opted in or the experience's component is a modal, headless or consent form. Nothing is stored as a choice and the banner still shows. Janus writes no default keys while another consent tool's `IABGPP_*` keys are on the device, which it leaves alone until the user's first choice in Janus, or while `IABUSPrivacy_String` records an opt-out of sale. To carry an earlier choice over, pass the old `IABGPP_HDR_GppString` to `applyConsentString` once, after `initialize`.
+- **Web views build their own string.** Outside a TCF experience, the consent strings Janus gives pages have no GPP part; each page's FidesJS builds its own from the notice choices.
+
+Each implementation guide has a "Global Privacy Platform (GPP)" section with the platform's code, the outcomes of `applyConsentString`, the migration recipe and troubleshooting.
 
 ### Events Propagated From FidesJS to JanusSDK
 
