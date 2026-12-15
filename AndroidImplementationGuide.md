@@ -25,7 +25,7 @@ Add the JanusSDK dependency to your app's `build.gradle.kts` file:
 
 ```kotlin
 dependencies {
-    implementation("com.ethyca.janussdk:android:1.6.0")
+    implementation("com.ethyca.janussdk:android:1.6.1")
 }
 ```
 
@@ -33,7 +33,7 @@ If you are using a `libs.versions.toml` file, add the following entry:
 
 ```toml
 [libraries]
-janus-sdk = { module = "com.ethyca.janussdk:android", version = "1.6.0" }
+janus-sdk = { module = "com.ethyca.janussdk:android", version = "1.6.1" }
 ```
 
 Then in your `build.gradle.kts`:
@@ -48,7 +48,7 @@ dependencies {
 
 ```groovy
 dependencies {
-    implementation 'com.ethyca.janussdk:android:1.6.0'
+    implementation 'com.ethyca.janussdk:android:1.6.1'
 }
 ```
 
@@ -808,6 +808,23 @@ if (isTCF) {
 }
 ```
 
+### IAB TCF Keys
+
+In a TCF experience, Janus writes the `IABTCF_*` keys to the app's default SharedPreferences (`<packageName>_preferences`) from the stored TC string, with `IABTCF_gdprApplies` 1. Outside a TCF experience it keeps the TC string and the other `IABTCF_*` keys and sets `IABTCF_gdprApplies` to 0, so ad SDKs stop applying the TC string. Janus sets the value for the experience it loads at every launch and every `initialize`, not only when the user saves:
+
+| Experience for the region | `IABTCF_gdprApplies` |
+|---|---|
+| TCF | 1, with every `IABTCF_*` key rewritten from the stored TC string |
+| Notice (banner and modal, modal, or consent form) | 0, with the TC string and the other keys kept |
+| None: the fetch succeeds and the region has no experience, or only an overlay or Privacy Center experience | 0, with the TC string and the other keys kept |
+| Headless | Unchanged, so your app's own consent UI can write the keys |
+| The fetch fails (offline, or an error) | Unchanged |
+
+- **Only once Janus has TCF state.** Janus writes 0 only once it has written `IABTCF_*` keys or holds a TC string. A user who was never in a TCF experience gets no `IABTCF_*` keys.
+- **CMP keys with 0.** When Janus writes 0 and no `IABTCF_CmpSdkID` is stored, it also writes `IABTCF_CmpSdkID` and `IABTCF_CmpSdkVersion`.
+- **Back in a TCF experience,** `IABTCF_gdprApplies` is 1 again with the same TC string, and the move back doesn't show the TCF experience again.
+- **`clearConsent()`** removes every `IABTCF_*` key.
+
 ### Global Privacy Platform (GPP)
 
 In a US notice experience with GPP enabled, Janus writes the IAB Global Privacy Platform (GPP) string and the `IABGPP_*` keys to the app's default SharedPreferences (`<packageName>_preferences`), so ad SDKs that read the IAB in-app keys get the user's US privacy choices. Janus builds the string on the device with the same code FidesJS uses on the web, with no network call.
@@ -951,13 +968,13 @@ How it works:
 
 #### WebViews
 
-Pages in managed WebViews (`createConsentWebView()`) build their own GPP string with FidesJS. Janus gives them the notice choices, and outside a TCF experience every consent string it gives a page has its GPP part removed, so a push from Janus never replaces the page's own string. Load FidesJS with `gpp=true` on pages that need the GPP API. A choice saved in a page reaches Janus as notice choices, and Janus then writes its own keys from them.
+Pages in managed WebViews (`createConsentWebView()`) build their own GPP string with FidesJS. Janus gives them the notice choices, and every consent string it gives a page, in a TCF experience too, has its GPP part removed, so a push from Janus never replaces the page's own string. Load FidesJS with `gpp=true` on pages that need the GPP API. A choice saved in a page reaches Janus as notice choices, and Janus then writes its own keys from them.
 
 The page's string and the app's are built by the same code from the same choices. They differ in one case only:
 
 - **Global Privacy Control.** The app has no GPC signal, so Janus always encodes it as off. A page whose browser sends GPC builds a different string.
 
-In a TCF experience nothing changes: Janus stores the string the TCF page builds, GPP part included.
+In a TCF experience, the TCF screen also opens with the stored string without its GPP part, and the page builds its own GPP string from the TC part. When the user saves, Janus stores the string the TCF page builds, GPP part included.
 
 The engine's own WebView is never shown, never added to your layout and never receives consent pushes. It loads nothing from the network, and it shares your app's WebView data directory and process-wide WebView settings. Janus creates it only in your app's main process and only after `initialize`, so set a WebView data directory suffix before then if your app uses one. If your app turns on `WebView.setWebContentsDebuggingEnabled(true)`, the engine's inputs (the user's choices and region) can be inspected like your other WebViews. Janus never turns it on.
 
