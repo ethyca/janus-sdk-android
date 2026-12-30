@@ -25,7 +25,7 @@ Add the JanusSDK dependency to your app's `build.gradle.kts` file:
 
 ```kotlin
 dependencies {
-    implementation("com.ethyca.janussdk:android:1.6.1")
+    implementation("com.ethyca.janussdk:android:1.7.0")
 }
 ```
 
@@ -33,7 +33,7 @@ If you are using a `libs.versions.toml` file, add the following entry:
 
 ```toml
 [libraries]
-janus-sdk = { module = "com.ethyca.janussdk:android", version = "1.6.1" }
+janus-sdk = { module = "com.ethyca.janussdk:android", version = "1.7.0" }
 ```
 
 Then in your `build.gradle.kts`:
@@ -48,7 +48,7 @@ dependencies {
 
 ```groovy
 dependencies {
-    implementation 'com.ethyca.janussdk:android:1.6.1'
+    implementation 'com.ethyca.janussdk:android:1.7.0'
 }
 ```
 
@@ -246,6 +246,7 @@ val config = JanusConfiguration.Builder()
     .enableBannerMode(true)                                   // 🪧 Show banner_and_modal experiences as a compact banner first (default false)
     .enableAgeSignal(false)                                   // 🧒 Read the age bracket from Google Play Age Signals during init (default false)
     .ageBracket(null)                                         // 🧒 Age bracket your app already knows; wins over Play Age Signals (default null)
+    .disabledNotices(null)                                    // 🔒 Notice keys to lock in the consent screens (default null)
     .build()
 
 // Initialize with an Activity reference
@@ -395,13 +396,52 @@ The first call that links the device to that ID does two things. First, it sends
 
 Later calls with the same ID ignore the string, so a string read before a recent save can't undo it. Call `setExternalId` again on each launch, because the ID is held in memory. If no experience is loaded yet, for example because `initialize` hasn't finished, the link runs once one loads.
 
-On sign-out, call `clearIdentity()`. It clears the stored consent and gives the device a new device ID, so the next person starts fresh. Signing in as a different person does the same before linking. Managed web views that are open start again too, with no consent and a new device ID. A web view page that isn't open at sign-out keeps the previous person's cookie. With sync on, `setExternalId(null)` also calls `clearIdentity()` when an ID is linked, and does nothing otherwise, so it is safe to call on every launch.
+On sign-out, call `clearIdentity()`. It clears the stored consent and gives the device a new device ID, so the next person starts fresh. Signing in as a different person does the same before linking. Managed web views that are open start again too, with no consent and a new device ID. Janus also overwrites the `fides_consent` cookie for the TCF screen's host with a fresh one. Android can't list cookies, so a cookie at another host stays until a managed web view loads it; Janus then resets that page instead of taking in the previous person's consent. With sync on, `setExternalId(null)` also calls `clearIdentity()` when an ID is linked, and does nothing otherwise, so it is safe to call on every launch.
 
 If your app shows FidesJS in web views of its own and seeds them with Janus's device ID, also give the page `Janus.linkedExternalId` as its `external_id`. It is null when sync is off or nothing is linked.
 
 ```kotlin
 Janus.clearIdentity()
 ```
+
+### Lock a Notice
+
+Lock a notice when your app decides its value, for example for an account type that must stay opted out of data sales. The person sees the toggle greyed out, and every button, Accept All and Reject All included, leaves the notice as it is.
+
+**Opt the person out, then lock the notice.** Locking alone doesn't opt anyone out: it only freezes the current value, so a notice that is on by default would be locked on.
+
+After `initialize` completes, and before you show the consent screen:
+
+```kotlin
+// 1. Link the account, if you use one
+Janus.setExternalId("user-123", fidesString = stringFromYourBackend)
+
+// 2. Opt the person out, unless they already are
+if (Janus.consent["data_sales_and_sharing"] != false) {
+    Janus.setConsent(
+        values = mapOf("data_sales_and_sharing" to false),
+        consentMethod = ConsentMethod.EXTERNAL_PROVIDER,
+        saveToFides = true
+    )
+}
+
+// 3. Lock the notice
+Janus.setDisabledNotices(listOf("data_sales_and_sharing"))
+```
+
+**Two rules**
+
+1. **Keep this order.** Linking a different account clears the opt-out and the lock, so link first.
+2. **Do it on every launch and after every sign-in.** The lock isn't saved, and signing out or clearing consent removes it.
+
+**Good to know**
+
+- **To unlock,** pass an empty list. Each call replaces the previous list, and an open banner or modal updates at once.
+- **What the lock covers:** the Janus banner and modal. It doesn't cover the TCF screen, web pages or your own consent screens.
+- **Web views you manage yourself:** set `window.fides_overrides.fides_disabled_notices` to `Janus.disabledNotices` joined with commas, or to `","` when it's empty (FidesJS ignores an empty value). On `disabledNoticesUpdated`, set it again and call `Fides.init()`.
+- **What can still change a locked notice:** your app, by calling `setConsent`, and synced choices when you link an account. The age signal can still turn one off.
+- **`disabledNotices` in the configuration also sets the list,** but you still need to opt the person out. Linking a different account before `initialize` finishes clears it.
+- **If you set `consentFlagType` to `CONSENT_MECHANISM`,** compare with `"opt_out"` instead of `false` in step 2.
 
 ### Region Detection and Access
 
